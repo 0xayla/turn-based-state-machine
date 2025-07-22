@@ -1,4 +1,3 @@
-export { GameState, Player, GameConfig } from './GameState';
-
-// Re-export types for external usage
-export type { Player as IPlayer, GameConfig as IGameConfig } from './GameState';
+export { GameState, Action, GameStateData, TurnProgressionRule } from './GameState';
+export { ActionValidator, ValidationRule, ValidationResult } from './ActionValidator';
+export { PlayerTurnRule, ActionTypeRule } from './rules/BasicRules';
