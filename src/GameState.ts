@@ -1,134 +1,124 @@
-/**
- * Core game state management class for turn-based games
- */
-export interface Player {
-  id: string;
-  name: string;
-  isActive: boolean;
+export interface GameAction {
+  type: string;
+  playerId: string;
+  payload: any;
+  timestamp: number;
 }
 
-export interface GameConfig {
-  maxPlayers: number;
-  turnTimeLimit?: number;
-  autoProgressTurns: boolean;
+export interface GameStateSnapshot {
+  turnNumber: number;
+  currentPlayer: string;
+  playerIndex: number;
+  gameData: Record<string, any>;
+  turnActions: GameAction[];
+  history: GameAction[];
 }
 
-export class GameState<T = any> {
-  private _currentTurn: number = 0;
-  private _currentPlayerIndex: number = 0;
-  private _players: Player[] = [];
-  private _gameData: T;
-  private _isGameActive: boolean = false;
-  private _config: GameConfig;
+export class GameState {
+  private turnNumber: number = 1;
+  private currentPlayer: string = 'player_1';
+  private playerIndex: number = 0;
+  private gameData: Record<string, any> = {};
+  private turnActions: GameAction[] = [];
+  private history: GameAction[] = [];
+  private snapshots: GameStateSnapshot[] = [];
 
-  constructor(config: GameConfig, initialGameData: T) {
-    this._config = { ...config };
-    this._gameData = initialGameData;
+  constructor(initialPlayer: string = 'player_1') {
+    this.currentPlayer = initialPlayer;
+    this.saveSnapshot();
   }
 
-  /**
-   * Add a player to the game
-   */
-  addPlayer(player: Omit<Player, 'isActive'>): void {
-    if (this._players.length >= this._config.maxPlayers) {
-      throw new Error(`Maximum number of players (${this._config.maxPlayers}) reached`);
-    }
+  getCurrentPlayer(): string {
+    return this.currentPlayer;
+  }
 
-    if (this._isGameActive) {
-      throw new Error('Cannot add players to an active game');
-    }
+  setCurrentPlayer(playerId: string): void {
+    this.currentPlayer = playerId;
+    // Extract player index from playerId (assumes format 'player_N')
+    const match = playerId.match(/player_(\d+)/);
+    this.playerIndex = match ? parseInt(match[1]) - 1 : 0;
+  }
 
-    const newPlayer: Player = {
-      ...player,
-      isActive: false
+  getPlayerIndex(): number {
+    return this.playerIndex;
+  }
+
+  getTurnNumber(): number {
+    return this.turnNumber;
+  }
+
+  incrementTurn(): void {
+    this.turnNumber++;
+    this.saveSnapshot();
+  }
+
+  getTurnActions(): GameAction[] {
+    return [...this.turnActions];
+  }
+
+  clearTurnActions(): void {
+    // Move turn actions to history before clearing
+    this.history.push(...this.turnActions);
+    this.turnActions = [];
+  }
+
+  addAction(action: GameAction): void {
+    this.turnActions.push(action);
+  }
+
+  getGameData(key?: string): any {
+    return key ? this.gameData[key] : { ...this.gameData };
+  }
+
+  setGameData(key: string, value: any): void {
+    this.gameData[key] = value;
+  }
+
+  getHistory(): GameAction[] {
+    return [...this.history];
+  }
+
+  private saveSnapshot(): void {
+    const snapshot: GameStateSnapshot = {
+      turnNumber: this.turnNumber,
+      currentPlayer: this.currentPlayer,
+      playerIndex: this.playerIndex,
+      gameData: { ...this.gameData },
+      turnActions: [...this.turnActions],
+      history: [...this.history]
     };
-
-    this._players.push(newPlayer);
+    this.snapshots.push(snapshot);
   }
 
-  /**
-   * Start the game and activate the first player
-   */
-  startGame(): void {
-    if (this._players.length === 0) {
-      throw new Error('Cannot start game without players');
-    }
-
-    this._isGameActive = true;
-    this._currentTurn = 1;
-    this._currentPlayerIndex = 0;
-    this._setActivePlayer(0);
+  getSnapshots(): GameStateSnapshot[] {
+    return [...this.snapshots];
   }
 
-  /**
-   * Progress to the next turn
-   */
-  nextTurn(): void {
-    if (!this._isGameActive) {
-      throw new Error('Game is not active');
+  canRollback(): boolean {
+    return this.snapshots.length > 1;
+  }
+
+  rollback(steps: number = 1): boolean {
+    if (steps <= 0 || steps >= this.snapshots.length) {
+      return false;
     }
 
-    const nextPlayerIndex = (this._currentPlayerIndex + 1) % this._players.length;
+    // Remove the specified number of snapshots
+    this.snapshots.splice(-steps);
     
-    // If we've cycled through all players, increment turn number
-    if (nextPlayerIndex === 0) {
-      this._currentTurn++;
-    }
-
-    this._currentPlayerIndex = nextPlayerIndex;
-    this._setActivePlayer(nextPlayerIndex);
+    // Restore to the last remaining snapshot
+    const targetSnapshot = this.snapshots[this.snapshots.length - 1];
+    this.restoreFromSnapshot(targetSnapshot);
+    
+    return true;
   }
 
-  /**
-   * Set the active player
-   */
-  private _setActivePlayer(index: number): void {
-    this._players.forEach((player, i) => {
-      player.isActive = i === index;
-    });
-  }
-
-  /**
-   * Get current game state information
-   */
-  getState() {
-    return {
-      currentTurn: this._currentTurn,
-      currentPlayer: this._players[this._currentPlayerIndex],
-      players: [...this._players],
-      gameData: this._gameData,
-      isActive: this._isGameActive
-    };
-  }
-
-  /**
-   * Update game data
-   */
-  updateGameData(newData: Partial<T>): void {
-    this._gameData = { ...this._gameData, ...newData };
-  }
-
-  /**
-   * End the game
-   */
-  endGame(): void {
-    this._isGameActive = false;
-    this._players.forEach(player => {
-      player.isActive = false;
-    });
-  }
-
-  /**
-   * Get the current active player
-   */
-  getCurrentPlayer(): Player | null {
-    return this._isGameActive ? this._players[this._currentPlayerIndex] : null;
-  }
-
-  /**
-   * Check if game is active
-   */
-  isActive(): boolean {
-    return this._isGameActive;
+  private restoreFromSnapshot(snapshot: GameStateSnapshot): void {
+    this.turnNumber = snapshot.turnNumber;
+    this.currentPlayer = snapshot.currentPlayer;
+    this.playerIndex = snapshot.playerIndex;
+    this.gameData = { ...snapshot.gameData };
+    this.turnActions = [...snapshot.turnActions];
+    this.history = [...snapshot.history];
   }
 }
