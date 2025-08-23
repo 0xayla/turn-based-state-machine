@@ -1,83 +1,93 @@
-import { GameState } from './GameState';
+import { GameState, Player } from './GameState';
 import { ActionValidator } from './ActionValidator';
 import { BasicRules } from './rules/BasicRules';
 
-export interface TurnConfig {
-  maxPlayers: number;
-  timeoutMs?: number;
-  allowSkip?: boolean;
-}
-
 export class TurnManager {
-  private gameState: GameState;
-  private validator: ActionValidator;
-  private config: TurnConfig;
-  private currentTurnStartTime: number;
+    private gameState: GameState;
+    private validator: ActionValidator;
+    private rules: BasicRules;
 
-  constructor(gameState: GameState, config: TurnConfig) {
-    this.gameState = gameState;
-    this.validator = new ActionValidator(new BasicRules());
-    this.config = config;
-    this.currentTurnStartTime = Date.now();
-  }
-
-  getCurrentPlayer(): string {
-    return this.gameState.getCurrentPlayer();
-  }
-
-  getNextPlayer(): string {
-    const currentIndex = this.gameState.getPlayerIndex();
-    const nextIndex = (currentIndex + 1) % this.config.maxPlayers;
-    return `player_${nextIndex + 1}`;
-  }
-
-  canAdvanceTurn(): boolean {
-    // Check if minimum turn requirements are met
-    const minActionsCompleted = this.gameState.getTurnActions().length > 0;
-    
-    // Check timeout if configured
-    if (this.config.timeoutMs) {
-      const elapsed = Date.now() - this.currentTurnStartTime;
-      if (elapsed >= this.config.timeoutMs) {
-        return true;
-      }
+    constructor(gameState: GameState, validator?: ActionValidator, rules?: BasicRules) {
+        this.gameState = gameState;
+        this.validator = validator || new ActionValidator();
+        this.rules = rules || new BasicRules();
     }
 
-    return minActionsCompleted || (this.config.allowSkip ?? false);
-  }
+    public nextTurn(): void {
+        if (this.gameState.isGameOver()) {
+            throw new Error('Cannot advance turn: Game is over');
+        }
 
-  advanceTurn(): boolean {
-    if (!this.canAdvanceTurn()) {
-      return false;
+        const players = this.gameState.getPlayers();
+        if (players.length === 0) {
+            throw new Error('Cannot advance turn: No players in game');
+        }
+
+        const currentPlayerIndex = this.gameState.getCurrentPlayerIndex();
+        let nextPlayerIndex = (currentPlayerIndex + 1) % players.length;
+        
+        // Skip inactive players
+        let attempts = 0;
+        while (!players[nextPlayerIndex].isActive && attempts < players.length) {
+            nextPlayerIndex = (nextPlayerIndex + 1) % players.length;
+            attempts++;
+        }
+
+        if (attempts >= players.length) {
+            throw new Error('Cannot advance turn: No active players remaining');
+        }
+
+        this.gameState.setCurrentPlayer(nextPlayerIndex);
+        this.gameState.incrementTurnNumber();
+
+        // Apply end-of-turn effects if any
+        this.applyEndOfTurnEffects();
     }
 
-    const nextPlayer = this.getNextPlayer();
-    this.gameState.setCurrentPlayer(nextPlayer);
-    this.gameState.incrementTurn();
-    this.gameState.clearTurnActions();
-    this.currentTurnStartTime = Date.now();
+    public canPlayerAct(playerId: string): boolean {
+        const currentPlayer = this.gameState.getCurrentPlayer();
+        if (!currentPlayer || currentPlayer.id !== playerId) {
+            return false;
+        }
 
-    return true;
-  }
-
-  skipTurn(): boolean {
-    if (!this.config.allowSkip) {
-      return false;
+        return currentPlayer.isActive && !this.gameState.isGameOver();
     }
 
-    return this.advanceTurn();
-  }
+    public executeAction(playerId: string, action: any): boolean {
+        if (!this.canPlayerAct(playerId)) {
+            return false;
+        }
 
-  getTurnTimeRemaining(): number | null {
-    if (!this.config.timeoutMs) {
-      return null;
+        try {
+            const isValid = this.validator.validateAction(action, this.gameState);
+            if (!isValid) {
+                return false;
+            }
+
+            this.gameState.applyAction(action);
+            return true;
+        } catch (error) {
+            console.error('Error executing action:', error);
+            return false;
+        }
     }
 
-    const elapsed = Date.now() - this.currentTurnStartTime;
-    return Math.max(0, this.config.timeoutMs - elapsed);
-  }
+    private applyEndOfTurnEffects(): void {
+        // Apply any end-of-turn rules or effects
+        const effects = this.rules.getEndOfTurnEffects(this.gameState);
+        effects.forEach(effect => {
+            try {
+                effect.apply(this.gameState);
+            } catch (error) {
+                console.warn('Failed to apply end-of-turn effect:', error);
+            }
+        });
+    }
 
-  isValidTurnAction(action: any): boolean {
-    return this.validator.validate(action, this.gameState);
-  }
+    public getCurrentTurnInfo(): { player: Player; turnNumber: number } {
+        return {
+            player: this.gameState.getCurrentPlayer(),
+            turnNumber: this.gameState.getTurnNumber()
+        };
+    }
 }
