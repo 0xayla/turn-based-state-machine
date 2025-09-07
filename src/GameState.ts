@@ -1,124 +1,105 @@
+export interface Player {
+  id: string;
+  name: string;
+  data: Record<string, any>;
+}
+
 export interface GameAction {
   type: string;
   playerId: string;
-  payload: any;
-  timestamp: number;
+  payload: Record<string, any>;
+  timestamp?: number;
 }
 
-export interface GameStateSnapshot {
+export interface GameState {
+  id: string;
+  players: Player[];
+  currentPlayerIndex: number;
   turnNumber: number;
-  currentPlayer: string;
-  playerIndex: number;
+  phase: string;
   gameData: Record<string, any>;
-  turnActions: GameAction[];
+  isGameOver: boolean;
+  winner?: string;
   history: GameAction[];
+  metadata: {
+    createdAt: number;
+    lastModified: number;
+    version: string;
+  };
 }
 
-export class GameState {
-  private turnNumber: number = 1;
-  private currentPlayer: string = 'player_1';
-  private playerIndex: number = 0;
-  private gameData: Record<string, any> = {};
-  private turnActions: GameAction[] = [];
-  private history: GameAction[] = [];
-  private snapshots: GameStateSnapshot[] = [];
+export class GameStateManager {
+  private state: GameState;
 
-  constructor(initialPlayer: string = 'player_1') {
-    this.currentPlayer = initialPlayer;
-    this.saveSnapshot();
+  constructor(initialState: Partial<GameState>) {
+    this.state = this.createDefaultState(initialState);
   }
 
-  getCurrentPlayer(): string {
-    return this.currentPlayer;
+  getState(): GameState {
+    return { ...this.state };
   }
 
-  setCurrentPlayer(playerId: string): void {
-    this.currentPlayer = playerId;
-    // Extract player index from playerId (assumes format 'player_N')
-    const match = playerId.match(/player_(\d+)/);
-    this.playerIndex = match ? parseInt(match[1]) - 1 : 0;
+  setState(newState: GameState): void {
+    this.state = {
+      ...newState,
+      metadata: {
+        ...newState.metadata,
+        lastModified: Date.now()
+      }
+    };
   }
 
-  getPlayerIndex(): number {
-    return this.playerIndex;
+  updateState(updates: Partial<GameState>): void {
+    this.state = {
+      ...this.state,
+      ...updates,
+      metadata: {
+        ...this.state.metadata,
+        lastModified: Date.now()
+      }
+    };
   }
 
-  getTurnNumber(): number {
-    return this.turnNumber;
-  }
-
-  incrementTurn(): void {
-    this.turnNumber++;
-    this.saveSnapshot();
-  }
-
-  getTurnActions(): GameAction[] {
-    return [...this.turnActions];
-  }
-
-  clearTurnActions(): void {
-    // Move turn actions to history before clearing
-    this.history.push(...this.turnActions);
-    this.turnActions = [];
+  getCurrentPlayer(): Player {
+    return this.state.players[this.state.currentPlayerIndex];
   }
 
   addAction(action: GameAction): void {
-    this.turnActions.push(action);
-  }
-
-  getGameData(key?: string): any {
-    return key ? this.gameData[key] : { ...this.gameData };
-  }
-
-  setGameData(key: string, value: any): void {
-    this.gameData[key] = value;
-  }
-
-  getHistory(): GameAction[] {
-    return [...this.history];
-  }
-
-  private saveSnapshot(): void {
-    const snapshot: GameStateSnapshot = {
-      turnNumber: this.turnNumber,
-      currentPlayer: this.currentPlayer,
-      playerIndex: this.playerIndex,
-      gameData: { ...this.gameData },
-      turnActions: [...this.turnActions],
-      history: [...this.history]
+    const timestampedAction = {
+      ...action,
+      timestamp: action.timestamp || Date.now()
     };
-    this.snapshots.push(snapshot);
-  }
-
-  getSnapshots(): GameStateSnapshot[] {
-    return [...this.snapshots];
-  }
-
-  canRollback(): boolean {
-    return this.snapshots.length > 1;
-  }
-
-  rollback(steps: number = 1): boolean {
-    if (steps <= 0 || steps >= this.snapshots.length) {
-      return false;
-    }
-
-    // Remove the specified number of snapshots
-    this.snapshots.splice(-steps);
     
-    // Restore to the last remaining snapshot
-    const targetSnapshot = this.snapshots[this.snapshots.length - 1];
-    this.restoreFromSnapshot(targetSnapshot);
-    
-    return true;
+    this.state.history.push(timestampedAction);
+    this.state.metadata.lastModified = Date.now();
   }
 
-  private restoreFromSnapshot(snapshot: GameStateSnapshot): void {
-    this.turnNumber = snapshot.turnNumber;
-    this.currentPlayer = snapshot.currentPlayer;
-    this.playerIndex = snapshot.playerIndex;
-    this.gameData = { ...snapshot.gameData };
-    this.turnActions = [...snapshot.turnActions];
-    this.history = [...snapshot.history];
+  isValidPlayerTurn(playerId: string): boolean {
+    return this.getCurrentPlayer().id === playerId;
+  }
+
+  clone(): GameState {
+    return JSON.parse(JSON.stringify(this.state));
+  }
+
+  private createDefaultState(initialState: Partial<GameState>): GameState {
+    const now = Date.now();
+    
+    return {
+      id: initialState.id || `game_${now}`,
+      players: initialState.players || [],
+      currentPlayerIndex: initialState.currentPlayerIndex || 0,
+      turnNumber: initialState.turnNumber || 1,
+      phase: initialState.phase || 'setup',
+      gameData: initialState.gameData || {},
+      isGameOver: initialState.isGameOver || false,
+      winner: initialState.winner,
+      history: initialState.history || [],
+      metadata: {
+        createdAt: now,
+        lastModified: now,
+        version: '1.0.0'
+      }
+    };
   }
 }
