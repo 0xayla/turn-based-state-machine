@@ -1,104 +1,138 @@
-import { GameState } from './GameState';
+import { Action, GameState, Player } from './index';
 
-export interface Action {
-    type: string;
-    playerId: string;
-    data?: any;
-    timestamp?: number;
+export interface ValidationResult {
+  isValid: boolean;
+  errors: string[];
+  warnings?: string[];
+}
+
+export interface ValidationRule<T extends Action = Action> {
+  name: string;
+  validate(action: T, state: GameState, player: Player): ValidationResult;
+  priority?: number;
 }
 
 export class ActionValidator {
-    private validActionTypes: Set<string>;
+  private rules: Map<string, ValidationRule[]> = new Map();
 
-    constructor(validActionTypes?: string[]) {
-        this.validActionTypes = new Set(validActionTypes || ['move', 'attack', 'defend', 'skip']);
+  constructor() {
+    this.registerDefaultRules();
+  }
+
+  registerRule(actionType: string, rule: ValidationRule): void {
+    if (!this.isValidActionType(actionType)) {
+      throw new Error(`Invalid action type: ${actionType}`);
     }
 
-    public validateAction(action: Action, gameState: GameState): boolean {
-        if (!action || typeof action !== 'object') {
-            return false;
-        }
+    if (!this.rules.has(actionType)) {
+      this.rules.set(actionType, []);
+    }
+    
+    const rules = this.rules.get(actionType)!;
+    rules.push(rule);
+    rules.sort((a, b) => (a.priority || 0) - (b.priority || 0));
+  }
 
-        // Validate required fields
-        if (!action.type || !action.playerId) {
-            return false;
-        }
-
-        // Check if action type is valid
-        if (!this.validActionTypes.has(action.type)) {
-            return false;
-        }
-
-        // Validate player exists and is active
-        const player = gameState.getPlayer(action.playerId);
-        if (!player || !player.isActive) {
-            return false;
-        }
-
-        // Validate it's the player's turn
-        const currentPlayer = gameState.getCurrentPlayer();
-        if (!currentPlayer || currentPlayer.id !== action.playerId) {
-            return false;
-        }
-
-        // Validate game is not over
-        if (gameState.isGameOver()) {
-            return false;
-        }
-
-        // Perform action-specific validation
-        return this.validateActionSpecific(action, gameState);
+  validate(action: Action, state: GameState, player: Player): ValidationResult {
+    if (!this.isValidAction(action)) {
+      return {
+        isValid: false,
+        errors: ['Invalid action format']
+      };
     }
 
-    private validateActionSpecific(action: Action, gameState: GameState): boolean {
-        switch (action.type) {
-            case 'skip':
-                return true; // Skip is always valid
-            case 'move':
-                return this.validateMoveAction(action, gameState);
-            case 'attack':
-                return this.validateAttackAction(action, gameState);
-            case 'defend':
-                return this.validateDefendAction(action, gameState);
-            default:
-                return false;
+    if (!this.isValidGameState(state)) {
+      return {
+        isValid: false,
+        errors: ['Invalid game state']
+      };
+    }
+
+    if (!this.isValidPlayer(player)) {
+      return {
+        isValid: false,
+        errors: ['Invalid player']
+      };
+    }
+
+    const rules = this.rules.get(action.type) || [];
+    const allErrors: string[] = [];
+    const allWarnings: string[] = [];
+
+    for (const rule of rules) {
+      try {
+        const result = rule.validate(action, state, player);
+        if (!result.isValid) {
+          allErrors.push(...result.errors);
         }
-    }
-
-    private validateMoveAction(action: Action, gameState: GameState): boolean {
-        const { data } = action;
-        if (!data || typeof data.position !== 'object') {
-            return false;
+        if (result.warnings) {
+          allWarnings.push(...result.warnings);
         }
-
-        const { x, y } = data.position;
-        return typeof x === 'number' && typeof y === 'number' && x >= 0 && y >= 0;
+      } catch (error) {
+        allErrors.push(`Rule '${rule.name}' failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      }
     }
 
-    private validateAttackAction(action: Action, gameState: GameState): boolean {
-        const { data } = action;
-        if (!data || !data.targetId) {
-            return false;
-        }
+    return {
+      isValid: allErrors.length === 0,
+      errors: allErrors,
+      warnings: allWarnings.length > 0 ? allWarnings : undefined
+    };
+  }
 
-        const target = gameState.getPlayer(data.targetId);
-        return target !== null && target.isActive && target.id !== action.playerId;
-    }
+  private isValidAction(action: any): action is Action {
+    return action && 
+           typeof action === 'object' && 
+           typeof action.type === 'string' && 
+           action.type.length > 0 && 
+           typeof action.playerId === 'string' && 
+           action.playerId.length > 0;
+  }
 
-    private validateDefendAction(action: Action, gameState: GameState): boolean {
-        // Defend action is generally always valid for active players
-        return true;
-    }
+  private isValidGameState(state: any): state is GameState {
+    return state && 
+           typeof state === 'object' && 
+           typeof state.currentTurn === 'number' && 
+           state.currentTurn >= 0 && 
+           Array.isArray(state.players) && 
+           state.players.length > 0;
+  }
 
-    public addValidActionType(actionType: string): void {
-        this.validActionTypes.add(actionType);
-    }
+  private isValidPlayer(player: any): player is Player {
+    return player && 
+           typeof player === 'object' && 
+           typeof player.id === 'string' && 
+           player.id.length > 0;
+  }
 
-    public removeValidActionType(actionType: string): void {
-        this.validActionTypes.delete(actionType);
-    }
+  private isValidActionType(actionType: string): boolean {
+    return typeof actionType === 'string' && actionType.length > 0;
+  }
 
-    public getValidActionTypes(): string[] {
-        return Array.from(this.validActionTypes);
-    }
+  private registerDefaultRules(): void {
+    // Basic validation rules that apply to all actions
+    this.registerRule('*', {
+      name: 'player-exists',
+      priority: 1,
+      validate: (action, state, player) => {
+        const playerExists = state.players.some(p => p.id === action.playerId);
+        return {
+          isValid: playerExists,
+          errors: playerExists ? [] : ['Player does not exist in game']
+        };
+      }
+    });
+
+    this.registerRule('*', {
+      name: 'player-turn',
+      priority: 2,
+      validate: (action, state, player) => {
+        const isPlayerTurn = state.players[state.currentTurn % state.players.length].id === action.playerId;
+        return {
+          isValid: isPlayerTurn,
+          errors: isPlayerTurn ? [] : ['Not your turn']
+        };
+      }
+    });
+  }
 }

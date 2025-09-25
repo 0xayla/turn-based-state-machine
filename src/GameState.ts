@@ -1,105 +1,109 @@
-export interface Player {
-  id: string;
-  name: string;
-  data: Record<string, any>;
-}
+import { Player, Action } from './index';
 
-export interface GameAction {
-  type: string;
-  playerId: string;
-  payload: Record<string, any>;
-  timestamp?: number;
-}
-
-export interface GameState {
-  id: string;
+export interface GameStateSnapshot {
+  currentTurn: number;
   players: Player[];
-  currentPlayerIndex: number;
-  turnNumber: number;
-  phase: string;
   gameData: Record<string, any>;
-  isGameOver: boolean;
-  winner?: string;
-  history: GameAction[];
   metadata: {
-    createdAt: number;
-    lastModified: number;
+    createdAt: Date;
+    lastAction?: Action;
     version: string;
   };
 }
 
-export class GameStateManager {
-  private state: GameState;
+export class GameState {
+  public currentTurn: number = 0;
+  public players: Player[] = [];
+  public gameData: Record<string, any> = {};
+  public metadata: {
+    createdAt: Date;
+    lastAction?: Action;
+    version: string;
+  };
 
-  constructor(initialState: Partial<GameState>) {
-    this.state = this.createDefaultState(initialState);
-  }
+  constructor(players: Player[]) {
+    if (!this.isValidPlayersArray(players)) {
+      throw new Error('Invalid players array provided');
+    }
 
-  getState(): GameState {
-    return { ...this.state };
-  }
-
-  setState(newState: GameState): void {
-    this.state = {
-      ...newState,
-      metadata: {
-        ...newState.metadata,
-        lastModified: Date.now()
-      }
-    };
-  }
-
-  updateState(updates: Partial<GameState>): void {
-    this.state = {
-      ...this.state,
-      ...updates,
-      metadata: {
-        ...this.state.metadata,
-        lastModified: Date.now()
-      }
+    this.players = [...players]; // Create defensive copy
+    this.metadata = {
+      createdAt: new Date(),
+      version: '1.0.0'
     };
   }
 
   getCurrentPlayer(): Player {
-    return this.state.players[this.state.currentPlayerIndex];
+    if (this.players.length === 0) {
+      throw new Error('No players in game');
+    }
+    return this.players[this.currentTurn % this.players.length];
   }
 
-  addAction(action: GameAction): void {
-    const timestampedAction = {
-      ...action,
-      timestamp: action.timestamp || Date.now()
-    };
-    
-    this.state.history.push(timestampedAction);
-    this.state.metadata.lastModified = Date.now();
+  setGameData(key: string, value: any): void {
+    if (typeof key !== 'string' || key.length === 0) {
+      throw new Error('Game data key must be a non-empty string');
+    }
+    this.gameData[key] = value;
   }
 
-  isValidPlayerTurn(playerId: string): boolean {
-    return this.getCurrentPlayer().id === playerId;
+  getGameData<T = any>(key: string): T | undefined {
+    if (typeof key !== 'string') {
+      return undefined;
+    }
+    return this.gameData[key] as T;
   }
 
-  clone(): GameState {
-    return JSON.parse(JSON.stringify(this.state));
+  advanceTurn(): void {
+    this.currentTurn++;
   }
 
-  private createDefaultState(initialState: Partial<GameState>): GameState {
-    const now = Date.now();
-    
+  createSnapshot(): GameStateSnapshot {
     return {
-      id: initialState.id || `game_${now}`,
-      players: initialState.players || [],
-      currentPlayerIndex: initialState.currentPlayerIndex || 0,
-      turnNumber: initialState.turnNumber || 1,
-      phase: initialState.phase || 'setup',
-      gameData: initialState.gameData || {},
-      isGameOver: initialState.isGameOver || false,
-      winner: initialState.winner,
-      history: initialState.history || [],
+      currentTurn: this.currentTurn,
+      players: this.players.map(p => ({ ...p })), // Deep copy players
+      gameData: JSON.parse(JSON.stringify(this.gameData)), // Deep copy game data
       metadata: {
-        createdAt: now,
-        lastModified: now,
-        version: '1.0.0'
+        ...this.metadata,
+        createdAt: new Date(this.metadata.createdAt)
       }
     };
+  }
+
+  restoreFromSnapshot(snapshot: GameStateSnapshot): void {
+    if (!this.isValidSnapshot(snapshot)) {
+      throw new Error('Invalid snapshot provided');
+    }
+
+    this.currentTurn = snapshot.currentTurn;
+    this.players = snapshot.players.map(p => ({ ...p }));
+    this.gameData = JSON.parse(JSON.stringify(snapshot.gameData));
+    this.metadata = {
+      ...snapshot.metadata,
+      createdAt: new Date(snapshot.metadata.createdAt)
+    };
+  }
+
+  private isValidPlayersArray(players: any): players is Player[] {
+    return Array.isArray(players) && 
+           players.length > 0 && 
+           players.every(player => 
+             player && 
+             typeof player === 'object' && 
+             typeof player.id === 'string' && 
+             player.id.length > 0
+           );
+  }
+
+  private isValidSnapshot(snapshot: any): snapshot is GameStateSnapshot {
+    return snapshot && 
+           typeof snapshot === 'object' && 
+           typeof snapshot.currentTurn === 'number' && 
+           snapshot.currentTurn >= 0 && 
+           this.isValidPlayersArray(snapshot.players) && 
+           typeof snapshot.gameData === 'object' && 
+           snapshot.metadata && 
+           typeof snapshot.metadata === 'object' && 
+           snapshot.metadata.createdAt instanceof Date;
   }
 }

@@ -1,90 +1,126 @@
-import { GameState } from './GameState';
+import { GameState, GameStateSnapshot } from './GameState';
+import { Action } from './index';
 
-export interface StateSnapshot {
+export interface HistoryEntry {
+  snapshot: GameStateSnapshot;
+  action?: Action;
+  timestamp: Date;
   id: string;
-  state: GameState;
-  timestamp: number;
-  description?: string;
 }
 
 export class StateHistory {
-  private snapshots: StateSnapshot[] = [];
-  private maxSnapshots: number;
+  private history: HistoryEntry[] = [];
+  private maxHistorySize: number;
+  private currentIndex: number = -1;
 
-  constructor(maxSnapshots: number = 50) {
-    this.maxSnapshots = maxSnapshots;
+  constructor(maxSize: number = 100) {
+    if (!this.isValidMaxSize(maxSize)) {
+      throw new Error('Max history size must be a positive integer');
+    }
+    this.maxHistorySize = maxSize;
   }
 
-  saveSnapshot(state: GameState, description?: string): string {
-    const snapshot: StateSnapshot = {
-      id: this.generateId(),
-      state: this.deepClone(state),
-      timestamp: Date.now(),
-      description
-    };
-
-    this.snapshots.push(snapshot);
-
-    // Maintain max snapshots limit
-    if (this.snapshots.length > this.maxSnapshots) {
-      this.snapshots.shift();
+  saveState(gameState: GameState, action?: Action): string {
+    if (!gameState) {
+      throw new Error('Game state is required');
     }
 
-    return snapshot.id;
+    try {
+      const entry: HistoryEntry = {
+        snapshot: gameState.createSnapshot(),
+        action: action ? { ...action } : undefined,
+        timestamp: new Date(),
+        id: this.generateId()
+      };
+
+      // If we're not at the end of history, remove future entries
+      if (this.currentIndex < this.history.length - 1) {
+        this.history = this.history.slice(0, this.currentIndex + 1);
+      }
+
+      this.history.push(entry);
+      this.currentIndex = this.history.length - 1;
+
+      // Maintain max history size
+      if (this.history.length > this.maxHistorySize) {
+        const removeCount = this.history.length - this.maxHistorySize;
+        this.history = this.history.slice(removeCount);
+        this.currentIndex -= removeCount;
+      }
+
+      return entry.id;
+    } catch (error) {
+      throw new Error(`Failed to save state: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
   }
 
-  getSnapshot(id: string): StateSnapshot | null {
-    return this.snapshots.find(snapshot => snapshot.id === id) || null;
+  canUndo(): boolean {
+    return this.currentIndex > 0;
   }
 
-  getLatestSnapshot(): StateSnapshot | null {
-    return this.snapshots.length > 0 ? this.snapshots[this.snapshots.length - 1] : null;
+  canRedo(): boolean {
+    return this.currentIndex < this.history.length - 1;
   }
 
-  getAllSnapshots(): StateSnapshot[] {
-    return [...this.snapshots];
-  }
-
-  rollbackTo(id: string): GameState | null {
-    const snapshot = this.getSnapshot(id);
-    if (!snapshot) {
-      return null;
+  undo(gameState: GameState): boolean {
+    if (!this.canUndo()) {
+      return false;
     }
 
-    // Remove all snapshots after the target snapshot
-    const targetIndex = this.snapshots.findIndex(s => s.id === id);
-    if (targetIndex !== -1) {
-      this.snapshots.splice(targetIndex + 1);
+    try {
+      this.currentIndex--;
+      const entry = this.history[this.currentIndex];
+      gameState.restoreFromSnapshot(entry.snapshot);
+      return true;
+    } catch (error) {
+      // Restore index on failure
+      this.currentIndex++;
+      throw new Error(`Failed to undo: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
-
-    return this.deepClone(snapshot.state);
   }
 
-  undoLast(): GameState | null {
-    if (this.snapshots.length < 2) {
-      return null;
+  redo(gameState: GameState): boolean {
+    if (!this.canRedo()) {
+      return false;
     }
 
-    // Remove the latest snapshot and return the previous one
-    this.snapshots.pop();
-    const previousSnapshot = this.snapshots[this.snapshots.length - 1];
-    
-    return this.deepClone(previousSnapshot.state);
+    try {
+      this.currentIndex++;
+      const entry = this.history[this.currentIndex];
+      gameState.restoreFromSnapshot(entry.snapshot);
+      return true;
+    } catch (error) {
+      // Restore index on failure
+      this.currentIndex--;
+      throw new Error(`Failed to redo: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
+  getHistorySize(): number {
+    return this.history.length;
+  }
+
+  getCurrentIndex(): number {
+    return this.currentIndex;
   }
 
   clear(): void {
-    this.snapshots = [];
+    this.history = [];
+    this.currentIndex = -1;
   }
 
-  getSnapshotCount(): number {
-    return this.snapshots.length;
+  getEntryById(id: string): HistoryEntry | undefined {
+    if (typeof id !== 'string' || id.length === 0) {
+      return undefined;
+    }
+    return this.history.find(entry => entry.id === id);
+  }
+
+  private isValidMaxSize(size: number): boolean {
+    return typeof size === 'number' && size > 0 && Number.isInteger(size);
   }
 
   private generateId(): string {
-    return `snapshot_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-  }
-
-  private deepClone<T>(obj: T): T {
-    return JSON.parse(JSON.stringify(obj));
+    return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
   }
 }
