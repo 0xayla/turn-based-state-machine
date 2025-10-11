@@ -1,109 +1,155 @@
-import { Player, Action } from './index';
+export interface PlayerState {
+  id: string;
+  name: string;
+  health: number;
+  isActive: boolean;
+  resources: Record<string, number>;
+}
 
-export interface GameStateSnapshot {
-  currentTurn: number;
-  players: Player[];
-  gameData: Record<string, any>;
-  metadata: {
-    createdAt: Date;
-    lastAction?: Action;
-    version: string;
-  };
+export interface GameData {
+  currentPlayerId: string;
+  turnNumber: number;
+  phase: string;
+  isGameOver: boolean;
+  metadata: Record<string, any>;
 }
 
 export class GameState {
-  public currentTurn: number = 0;
-  public players: Player[] = [];
-  public gameData: Record<string, any> = {};
-  public metadata: {
-    createdAt: Date;
-    lastAction?: Action;
-    version: string;
-  };
+  private players: Map<string, PlayerState> = new Map();
+  private gameData: GameData;
+  private readonly stateId: string;
 
-  constructor(players: Player[]) {
-    if (!this.isValidPlayersArray(players)) {
-      throw new Error('Invalid players array provided');
-    }
-
-    this.players = [...players]; // Create defensive copy
-    this.metadata = {
-      createdAt: new Date(),
-      version: '1.0.0'
+  constructor(gameData: Partial<GameData> = {}) {
+    this.gameData = {
+      currentPlayerId: '',
+      turnNumber: 1,
+      phase: 'setup',
+      isGameOver: false,
+      metadata: {},
+      ...gameData
     };
+    this.stateId = this.generateStateId();
   }
 
-  getCurrentPlayer(): Player {
-    if (this.players.length === 0) {
-      throw new Error('No players in game');
+  addPlayer(player: PlayerState): void {
+    if (this.players.has(player.id)) {
+      throw new Error(`Player with id ${player.id} already exists`);
     }
-    return this.players[this.currentTurn % this.players.length];
+    this.players.set(player.id, { ...player });
   }
 
-  setGameData(key: string, value: any): void {
-    if (typeof key !== 'string' || key.length === 0) {
-      throw new Error('Game data key must be a non-empty string');
+  removePlayer(playerId: string): void {
+    if (!this.players.has(playerId)) {
+      throw new Error(`Player with id ${playerId} does not exist`);
     }
-    this.gameData[key] = value;
+    this.players.delete(playerId);
   }
 
-  getGameData<T = any>(key: string): T | undefined {
-    if (typeof key !== 'string') {
-      return undefined;
+  getPlayer(playerId: string): PlayerState | undefined {
+    const player = this.players.get(playerId);
+    return player ? { ...player } : undefined;
+  }
+
+  getAllPlayers(): PlayerState[] {
+    return Array.from(this.players.values()).map(p => ({ ...p }));
+  }
+
+  updatePlayer(playerId: string, updates: Partial<PlayerState>): void {
+    const player = this.players.get(playerId);
+    if (!player) {
+      throw new Error(`Player with id ${playerId} does not exist`);
     }
-    return this.gameData[key] as T;
+    this.players.set(playerId, { ...player, ...updates });
   }
 
-  advanceTurn(): void {
-    this.currentTurn++;
+  getCurrentPlayer(): PlayerState | undefined {
+    return this.getPlayer(this.gameData.currentPlayerId);
   }
 
-  createSnapshot(): GameStateSnapshot {
-    return {
-      currentTurn: this.currentTurn,
-      players: this.players.map(p => ({ ...p })), // Deep copy players
-      gameData: JSON.parse(JSON.stringify(this.gameData)), // Deep copy game data
-      metadata: {
-        ...this.metadata,
-        createdAt: new Date(this.metadata.createdAt)
-      }
-    };
-  }
-
-  restoreFromSnapshot(snapshot: GameStateSnapshot): void {
-    if (!this.isValidSnapshot(snapshot)) {
-      throw new Error('Invalid snapshot provided');
+  setCurrentPlayer(playerId: string): void {
+    if (!this.players.has(playerId)) {
+      throw new Error(`Player with id ${playerId} does not exist`);
     }
-
-    this.currentTurn = snapshot.currentTurn;
-    this.players = snapshot.players.map(p => ({ ...p }));
-    this.gameData = JSON.parse(JSON.stringify(snapshot.gameData));
-    this.metadata = {
-      ...snapshot.metadata,
-      createdAt: new Date(snapshot.metadata.createdAt)
-    };
+    this.gameData.currentPlayerId = playerId;
   }
 
-  private isValidPlayersArray(players: any): players is Player[] {
-    return Array.isArray(players) && 
-           players.length > 0 && 
-           players.every(player => 
-             player && 
-             typeof player === 'object' && 
-             typeof player.id === 'string' && 
-             player.id.length > 0
-           );
+  getTurnNumber(): number {
+    return this.gameData.turnNumber;
   }
 
-  private isValidSnapshot(snapshot: any): snapshot is GameStateSnapshot {
-    return snapshot && 
-           typeof snapshot === 'object' && 
-           typeof snapshot.currentTurn === 'number' && 
-           snapshot.currentTurn >= 0 && 
-           this.isValidPlayersArray(snapshot.players) && 
-           typeof snapshot.gameData === 'object' && 
-           snapshot.metadata && 
-           typeof snapshot.metadata === 'object' && 
-           snapshot.metadata.createdAt instanceof Date;
+  incrementTurn(): void {
+    this.gameData.turnNumber++;
+  }
+
+  getPhase(): string {
+    return this.gameData.phase;
+  }
+
+  setPhase(phase: string): void {
+    this.gameData.phase = phase;
+  }
+
+  isGameOver(): boolean {
+    return this.gameData.isGameOver;
+  }
+
+  setGameOver(gameOver: boolean): void {
+    this.gameData.isGameOver = gameOver;
+  }
+
+  getMetadata(key: string): any {
+    return this.gameData.metadata[key];
+  }
+
+  setMetadata(key: string, value: any): void {
+    this.gameData.metadata[key] = value;
+  }
+
+  getStateId(): string {
+    return this.stateId;
+  }
+
+  private generateStateId(): string {
+    return `state_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  }
+
+  clone(): GameState {
+    const cloned = new GameState({
+      currentPlayerId: this.gameData.currentPlayerId,
+      turnNumber: this.gameData.turnNumber,
+      phase: this.gameData.phase,
+      isGameOver: this.gameData.isGameOver,
+      metadata: { ...this.gameData.metadata }
+    });
+    
+    // Deep copy players
+    this.players.forEach((player, id) => {
+      cloned.players.set(id, {
+        ...player,
+        resources: { ...player.resources }
+      });
+    });
+    
+    return cloned;
+  }
+
+  serialize(): string {
+    return JSON.stringify({
+      players: Array.from(this.players.entries()),
+      gameData: this.gameData,
+      stateId: this.stateId
+    });
+  }
+
+  static deserialize(data: string): GameState {
+    const parsed = JSON.parse(data);
+    const state = new GameState(parsed.gameData);
+    
+    // Restore players map
+    parsed.players.forEach(([id, player]: [string, PlayerState]) => {
+      state.players.set(id, player);
+    });
+    
+    return state;
   }
 }
