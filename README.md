@@ -4,4 +4,4 @@ A TypeScript library for managing complex turn-based game logic with validation 
 
 ## Updates
 
-Commit 11
+Commit 12
