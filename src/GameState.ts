@@ -1,155 +1,96 @@
-export interface PlayerState {
-  id: string;
-  name: string;
-  health: number;
-  isActive: boolean;
-  resources: Record<string, number>;
-}
+import { TurnManager, GameState as IGameState } from './TurnManager';
+import { ActionValidator } from './ActionValidator';
+import { StateHistory } from './StateHistory';
 
-export interface GameData {
-  currentPlayerId: string;
-  turnNumber: number;
-  phase: string;
-  isGameOver: boolean;
-  metadata: Record<string, any>;
+export interface Action {
+  type: string;
+  playerId: number;
+  data: any;
 }
 
 export class GameState {
-  private players: Map<string, PlayerState> = new Map();
-  private gameData: GameData;
-  private readonly stateId: string;
+  private state: IGameState;
+  private turnManager: TurnManager;
+  private validator: ActionValidator;
+  private history: StateHistory;
 
-  constructor(gameData: Partial<GameData> = {}) {
-    this.gameData = {
-      currentPlayerId: '',
-      turnNumber: 1,
-      phase: 'setup',
-      isGameOver: false,
-      metadata: {},
-      ...gameData
-    };
-    this.stateId = this.generateStateId();
+  constructor(initialState: IGameState) {
+    this.history = new StateHistory(10);
+    this.validator = new ActionValidator();
+    this.turnManager = new TurnManager(this.validator, this.history);
+    
+    this.state = { ...initialState };
+    this.history.saveState(this.state);
   }
 
-  addPlayer(player: PlayerState): void {
-    if (this.players.has(player.id)) {
-      throw new Error(`Player with id ${player.id} already exists`);
+  getCurrentState(): IGameState {
+    return { ...this.state };
+  }
+
+  executeAction(action: Action): boolean {
+    if (!this.validator.validateAction(action, this.state)) {
+      return false;
     }
-    this.players.set(player.id, { ...player });
-  }
 
-  removePlayer(playerId: string): void {
-    if (!this.players.has(playerId)) {
-      throw new Error(`Player with id ${playerId} does not exist`);
+    this.history.saveState(this.state);
+    
+    try {
+      this.state = this.validator.executeAction(action, this.state);
+      return true;
+    } catch (error) {
+      this.history.undo();
+      return false;
     }
-    this.players.delete(playerId);
   }
 
-  getPlayer(playerId: string): PlayerState | undefined {
-    const player = this.players.get(playerId);
-    return player ? { ...player } : undefined;
-  }
-
-  getAllPlayers(): PlayerState[] {
-    return Array.from(this.players.values()).map(p => ({ ...p }));
-  }
-
-  updatePlayer(playerId: string, updates: Partial<PlayerState>): void {
-    const player = this.players.get(playerId);
-    if (!player) {
-      throw new Error(`Player with id ${playerId} does not exist`);
+  endTurn(): boolean {
+    try {
+      this.state = this.turnManager.endTurn(this.state);
+      return true;
+    } catch (error) {
+      return false;
     }
-    this.players.set(playerId, { ...player, ...updates });
   }
 
-  getCurrentPlayer(): PlayerState | undefined {
-    return this.getPlayer(this.gameData.currentPlayerId);
+  canEndTurn(): boolean {
+    return this.turnManager.canEndTurn(this.state);
   }
 
-  setCurrentPlayer(playerId: string): void {
-    if (!this.players.has(playerId)) {
-      throw new Error(`Player with id ${playerId} does not exist`);
+  undo(): boolean {
+    const previousState = this.history.undo();
+    if (previousState) {
+      this.state = previousState;
+      return true;
     }
-    this.gameData.currentPlayerId = playerId;
+    return false;
   }
 
-  getTurnNumber(): number {
-    return this.gameData.turnNumber;
+  redo(): boolean {
+    const nextState = this.history.redo();
+    if (nextState) {
+      this.state = nextState;
+      return true;
+    }
+    return false;
   }
 
-  incrementTurn(): void {
-    this.gameData.turnNumber++;
+  getTurnManager(): TurnManager {
+    return this.turnManager;
   }
 
-  getPhase(): string {
-    return this.gameData.phase;
-  }
-
-  setPhase(phase: string): void {
-    this.gameData.phase = phase;
+  getValidator(): ActionValidator {
+    return this.validator;
   }
 
   isGameOver(): boolean {
-    return this.gameData.isGameOver;
+    return this.state.isGameOver;
   }
 
-  setGameOver(gameOver: boolean): void {
-    this.gameData.isGameOver = gameOver;
+  getCurrentPlayer(): number {
+    return this.state.currentPlayer;
   }
 
-  getMetadata(key: string): any {
-    return this.gameData.metadata[key];
-  }
-
-  setMetadata(key: string, value: any): void {
-    this.gameData.metadata[key] = value;
-  }
-
-  getStateId(): string {
-    return this.stateId;
-  }
-
-  private generateStateId(): string {
-    return `state_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-  }
-
-  clone(): GameState {
-    const cloned = new GameState({
-      currentPlayerId: this.gameData.currentPlayerId,
-      turnNumber: this.gameData.turnNumber,
-      phase: this.gameData.phase,
-      isGameOver: this.gameData.isGameOver,
-      metadata: { ...this.gameData.metadata }
-    });
-    
-    // Deep copy players
-    this.players.forEach((player, id) => {
-      cloned.players.set(id, {
-        ...player,
-        resources: { ...player.resources }
-      });
-    });
-    
-    return cloned;
-  }
-
-  serialize(): string {
-    return JSON.stringify({
-      players: Array.from(this.players.entries()),
-      gameData: this.gameData,
-      stateId: this.stateId
-    });
-  }
-
-  static deserialize(data: string): GameState {
-    const parsed = JSON.parse(data);
-    const state = new GameState(parsed.gameData);
-    
-    // Restore players map
-    parsed.players.forEach(([id, player]: [string, PlayerState]) => {
-      state.players.set(id, player);
-    });
-    
-    return state;
+  getTurnNumber(): number {
+    return this.state.turnNumber;
   }
 }

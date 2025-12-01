@@ -1,18 +1,24 @@
-import { GameState } from './GameState';
 import { ActionValidator } from './ActionValidator';
 import { StateHistory } from './StateHistory';
 
+export interface GameState {
+  currentPlayer: number;
+  players: any[];
+  gameData: any;
+  isGameOver: boolean;
+  winner?: number;
+  turnNumber: number;
+}
+
 export interface TurnRule {
-  validate(state: GameState): boolean;
-  apply(state: GameState): void;
+  canEndTurn(state: GameState): boolean;
+  getNextPlayer(state: GameState): number;
 }
 
 export class TurnManager {
   private validator: ActionValidator;
   private history: StateHistory;
   private rules: TurnRule[];
-  private isTransitioning: boolean = false;
-  private transitionPromise: Promise<void> | null = null;
 
   constructor(validator: ActionValidator, history: StateHistory, rules: TurnRule[] = []) {
     this.validator = validator;
@@ -20,60 +26,36 @@ export class TurnManager {
     this.rules = rules;
   }
 
-  async nextTurn(state: GameState): Promise<GameState> {
-    // Ensure only one turn transition happens at a time
-    if (this.isTransitioning) {
-      if (this.transitionPromise) {
-        await this.transitionPromise;
-      }
-      throw new Error('Turn transition already in progress');
-    }
-
-    this.isTransitioning = true;
-    this.transitionPromise = this.performTurnTransition(state);
-
-    try {
-      await this.transitionPromise;
-      return state;
-    } finally {
-      this.isTransitioning = false;
-      this.transitionPromise = null;
-    }
+  canEndTurn(state: GameState): boolean {
+    return this.rules.every(rule => rule.canEndTurn(state));
   }
 
-  private async performTurnTransition(state: GameState): Promise<void> {
-    // Create a snapshot before any modifications
-    const preTransitionSnapshot = state.clone();
+  endTurn(state: GameState): GameState {
+    if (!this.canEndTurn(state)) {
+      throw new Error('Cannot end turn: turn rules not satisfied');
+    }
+
+    const nextPlayer = this.getNextPlayer(state);
+    const newState = {
+      ...state,
+      currentPlayer: nextPlayer,
+      turnNumber: state.turnNumber + 1
+    };
+
+    this.history.saveState(newState);
+    return newState;
+  }
+
+  private getNextPlayer(state: GameState): number {
+    for (const rule of this.rules) {
+      const nextPlayer = rule.getNextPlayer(state);
+      if (nextPlayer !== -1) {
+        return nextPlayer;
+      }
+    }
     
-    try {
-      // Apply turn rules in sequence
-      for (const rule of this.rules) {
-        if (!rule.validate(state)) {
-          throw new Error('Turn rule validation failed');
-        }
-        rule.apply(state);
-      }
-
-      // Validate final state
-      if (!this.validator.validateState(state)) {
-        throw new Error('Invalid state after turn transition');
-      }
-
-      // Save successful state to history
-      this.history.saveState(state.clone());
-    } catch (error) {
-      // Restore state on any failure
-      Object.assign(state, preTransitionSnapshot);
-      throw error;
-    }
-  }
-
-  canExecuteTurn(state: GameState): boolean {
-    if (this.isTransitioning) {
-      return false;
-    }
-
-    return this.rules.every(rule => rule.validate(state));
+    // Default: next player in sequence
+    return (state.currentPlayer + 1) % state.players.length;
   }
 
   addRule(rule: TurnRule): void {
@@ -85,9 +67,5 @@ export class TurnManager {
     if (index > -1) {
       this.rules.splice(index, 1);
     }
-  }
-
-  isTransitionInProgress(): boolean {
-    return this.isTransitioning;
   }
 }
